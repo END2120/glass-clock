@@ -15,8 +15,8 @@
 <link rel="manifest" href="manifest.webmanifest">
 <style>
 /* VOICE: 静かで上質な iOS ホーム画面。主役は時刻。
-   IDEA: iPadOS 26 のホーム画面に並ぶ Liquid Glass ウィジェット。
-   PICTURE: 背景(動画・画像・グラデーション)の上に浮かぶ4枚のガラス板。
+   IDEA: iPadOS 26 のホーム画面に並ぶ Liquid Glass ウィジェット。ガラスは WebGL で屈折・分散・フレネル・鏡面反射を毎フレーム計算。
+   PICTURE: 背景(動画・画像・グラデーション)の上に浮かぶ4枚の厚いガラス板。縁で背景が曲がり、光源側の縁が光る。
    COLOUR and TYPE: 背景の色をガラスが拾う。SF Pro / SF Pro Rounded(ui-rounded)+ ヒラギノ。
    LAYOUT: iPad横=3列2段、iPad縦=2列3段、iPhone=1列スクロール。画面いっぱいに収める。 */
 :root{
@@ -52,6 +52,10 @@ button{cursor:pointer}
 #bgYtWrap{position:absolute;inset:0;overflow:hidden;pointer-events:none;background:#000}
 #bgYtWrap iframe{position:absolute;top:50%;left:50%;width:max(100vw,177.78vh);height:max(56.25vw,100vh);transform:translate(-50%,-50%) scale(1.2);border:0;pointer-events:none}
 #bgDim{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none}
+#gl{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;display:none}
+html.gl-full #gl,html.gl-light #gl{display:block}
+html.gl-light #gl{z-index:5}
+html.gl-full .bg-default i{animation-play-state:paused}
 </style>
 <div id="bg" aria-hidden="true">
   <div class="bg-default"><i></i><i></i><i></i><i></i></div>
@@ -60,6 +64,7 @@ button{cursor:pointer}
   <div id="bgYtWrap" hidden></div>
   <div id="bgDim"></div>
 </div>
+<canvas id="gl" aria-hidden="true"></canvas>
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <defs>
@@ -98,6 +103,10 @@ button{cursor:pointer}
 .gbtn:active{transform:scale(.9)}
 .gbtn svg{width:20px;height:20px}
 .gbtn:focus-visible,.ibtn:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+html.gl-full .glass{background:none;-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:none}
+html.gl-full .glass::before,html.gl-full .glass::after,html.gl-light .glass::before{display:none}
+html.gl-light .glass::after{background:linear-gradient(var(--overlay),var(--overlay))}
+html.gl-full .gbtn{background:none;box-shadow:none}
 </style>
 
 <main id="grid">
@@ -347,7 +356,7 @@ button{cursor:pointer}
       <div class="row"><div class="seg" data-key="bg.type"><button data-v="default">標準</button><button data-v="youtube">YouTube</button><button data-v="file">ファイル</button></div></div>
       <div class="row col" data-show="bg.type=youtube">
         <div class="inrow"><input id="bgYtUrl" type="url" inputmode="url" autocomplete="off" autocapitalize="off" placeholder="YouTube動画のURL"><button class="btn primary" id="bgYtApply">適用</button></div>
-        <small>背景の動画は常にミュート(音声なし)で再生されます。</small>
+        <small>背景の動画は常にミュート(音声なし)で再生されます。YouTubeの映像はブラウザの制限で読み取れないため、ガラスの屈折は計算されず、光の反射だけが描かれます。</small>
       </div>
       <div class="row col" data-show="bg.type=file">
         <div class="inrow"><span class="grow muted" id="bgFileName" style="font-size:15px">ファイル未選択</span><button class="btn primary" id="bgFileBtn">選択</button></div>
@@ -363,6 +372,9 @@ button{cursor:pointer}
       <div class="row col"><div class="lbl"><span>明るさ</span><output data-out="widget.brightness"></output></div><input class="rng" type="range" min="-50" max="50" step="1" data-key="widget.brightness" aria-label="ウィジェットの明るさ"></div>
       <div class="row col"><div class="lbl"><span>透明度</span><output data-out="widget.transparency"></output></div><input class="rng" type="range" min="0" max="100" step="1" data-key="widget.transparency" aria-label="ウィジェットの透明度"></div>
       <div class="row col"><div class="lbl"><span>ぼかしの強さ</span><output data-out="widget.blur"></output></div><input class="rng" type="range" min="0" max="60" step="1" data-key="widget.blur" aria-label="ぼかしの強さ"></div>
+      <div class="row col glopt"><div class="lbl"><span>屈折の強さ</span><output data-out="widget.refract"></output></div><input class="rng" type="range" min="0" max="100" step="1" data-key="widget.refract" aria-label="屈折の強さ"></div>
+      <div class="row col glopt"><div class="lbl"><span>光の強さ</span><output data-out="widget.gloss"></output></div><input class="rng" type="range" min="0" max="100" step="1" data-key="widget.gloss" aria-label="光の強さ"></div>
+      <label class="row glopt" id="motionRow"><span class="grow">傾きに合わせて光を動かす</span><span class="sw"><input type="checkbox" data-key="widget.motion"><i></i></span></label>
     </div>
 
     <h4>天気</h4>
@@ -389,6 +401,7 @@ button{cursor:pointer}
 
     <h4>その他</h4>
     <div class="group">
+      <label class="row glopt"><span class="grow">Liquid Glass描画(WebGL)<br><small>オフにすると軽いぼかし表示になります</small></span><span class="sw"><input type="checkbox" data-key="widget.gl"><i></i></span></label>
       <label class="row" id="wakeRow"><span class="grow">画面を常にオン</span><span class="sw"><input type="checkbox" data-key="wake"><i></i></span></label>
       <div class="row"><button class="btn wide danger" id="resetBtn">設定を初期化(プレイリストは残ります)</button></div>
     </div>
@@ -499,7 +512,7 @@ function paintIcons(root=document){root.querySelectorAll('[data-i]').forEach(el=
 
 /* ---------- 設定 ---------- */
 const DEF={news:{interval:15,source:'nhk'},weather:{name:'東京',sub:'東京都, 日本',lat:35.6895,lon:139.6917},
-  widget:{color:'#ffffff',brightness:0,transparency:80,blur:24},bg:{type:'default',yt:'',fileName:'',fileType:'',bright:85},
+  widget:{color:'#ffffff',brightness:0,transparency:82,blur:14,refract:70,gloss:70,motion:false,gl:true},bg:{type:'default',yt:'',fileName:'',fileType:'',bright:85},
   clock:{h24:true,sec:true},wake:false};
 function merge(d,s){const o=JSON.parse(JSON.stringify(d));if(s&&typeof s==='object')for(const k in o){if(!(k in s))continue;if(o[k]&&typeof o[k]==='object')Object.assign(o[k],s[k]||{});else o[k]=s[k]}return o}
 const CFG=merge(DEF,LS.get('gc.settings',{}));
@@ -528,7 +541,198 @@ function applyLook(){
   mix=mix.map(c=>c*(1-ov[1])+ov[0]*ov[1]);
   document.documentElement.classList.toggle('ink-dark',lum(mix)>.42);
   $('#bgDim').style.opacity=(1-CFG.bg.bright/100).toFixed(2);
+  GLX.dirty();
 }
+
+/* ---------- Liquid Glass レンダラー(WebGL) ----------
+   背景を GPU で描き、その上にガラス板を光学計算して重ねる。
+   ・形状: 角丸長方形の SDF。縁(ベゼル)は凸型スーパー楕円の断面で、そこから3D法線を求める
+   ・屈折: スネルの法則(refract)で視線を曲げ、ガラスの厚み分だけ背景のサンプル位置をずらす
+   ・分散: 赤・緑・青で屈折率を変えて縁に虹色のにじみ
+   ・すりガラス: 縮小バッファ上の分離ガウスぼかし
+   ・光: 光源ベクトルからの Blinn-Phong 鏡面反射+内部反射、Schlick のフレネル、縁のリムライト、影 */
+const GLX=(()=>{
+  const cv=$('#gl');let gl=null,P={},bufFull=null,bufUnit=null,fHalf=null,fA=null,lv={},W=0,H=0,dpr=1,panels=[],gen=0,omgP=null;
+  const DIVS=[4,8,16,32];
+  const BASE=[-.52,-.85];
+  const st={mode:'off',src:'proc',tex:null,tw:1,th:1,vid:null,vt:-1,gif:null,dirty:true,sig:'',last:0,lost:false,motion:false,L:BASE.slice(),Lt:BASE.slice(),t0:performance.now()};
+  const VS_FULL='attribute vec2 a;void main(){gl_Position=vec4(a,0.,1.);}';
+  const VS_GLASS='attribute vec2 a;uniform vec4 uQuad;uniform vec2 uRes;varying vec2 vPix;void main(){vec2 px=uQuad.xy+a*uQuad.zw;vPix=px;vec2 c=px/uRes*2.-1.;gl_Position=vec4(c.x,-c.y,0.,1.);}';
+  const FS_BG=`precision highp float;
+uniform vec2 uRes,uTex;uniform float uScale,uTH,uTime,uSrc,uBright;uniform sampler2D uImg;
+vec3 blob(vec3 col,vec2 p,vec2 c,float R,vec3 bc,float a){float f=clamp(1.-length(p-c)/R,0.,1.);return mix(col,bc,f*a);}
+void main(){
+  vec2 p=vec2(gl_FragCoord.x,uTH-gl_FragCoord.y)/uScale;vec3 col;
+  if(uSrc<.5){
+    float v=max(uRes.x,uRes.y)/100.;float t=clamp(.5+dot(p/uRes-.5,vec2(.342,.94)),0.,1.);
+    col=mix(vec3(.059,.114,.333),vec3(.169,.067,.345),smoothstep(0.,.46,t));col=mix(col,vec3(.016,.169,.239),smoothstep(.46,1.,t));
+    float T=uTime,R=31.6*v;
+    col=blob(col,p,vec2(14.,10.)*v+vec2(sin(T*.157),cos(T*.127))*vec2(8.,6.)*v,R,vec3(1.,.33,.55),.95);
+    col=blob(col,p,vec2(uRes.x-10.*v,24.*v)+vec2(sin(T*.131+2.),cos(T*.109+1.))*vec2(8.,7.)*v,R,vec3(.235,.47,1.),.95);
+    col=blob(col,p,vec2(42.*v,uRes.y+2.*v)+vec2(sin(T*.117+4.),cos(T*.097+3.))*vec2(9.,8.)*v,R,vec3(0.,.84,.706),.85);
+    col=blob(col,p,vec2(uRes.x-24.*v,uRes.y-4.*v)+vec2(sin(T*.143+1.),cos(T*.121+5.))*vec2(8.,8.)*v,R,vec3(1.,.667,.235),.7);
+  }else{
+    float s=max(uRes.x/uTex.x,uRes.y/uTex.y);vec2 sz=uTex*s;vec2 uv=(p-(uRes-sz)*.5)/sz;col=texture2D(uImg,clamp(uv,0.,1.)).rgb;
+  }
+  gl_FragColor=vec4(col*uBright,1.);
+}`;
+  const FS_COPY='precision mediump float;uniform sampler2D uT;uniform vec2 uSize;void main(){gl_FragColor=texture2D(uT,gl_FragCoord.xy/uSize);}';
+  const FS_BLUR=`precision highp float;uniform sampler2D uT;uniform vec2 uSize,uDir;uniform float uSigma;
+void main(){vec2 uv=gl_FragCoord.xy/uSize;vec3 s=vec3(0.);float ws=0.;float stp=max(1.,uSigma/3.);
+  for(int i=-6;i<=6;i++){float x=float(i)*stp;float w=exp(-.5*x*x/(uSigma*uSigma+.0001));s+=texture2D(uT,uv+uDir*x/uSize).rgb*w;ws+=w;}
+  gl_FragColor=vec4(s/ws,1.);}`;
+  const FS_GLASS=`precision highp float;
+varying vec2 vPix;
+uniform vec2 uRes;uniform vec4 uRect;uniform float uRadius,uBevel,uRefr,uMode,uBlurOn,uDpr,uShadow,uAlpha,uGloss,uSR;
+uniform vec3 uTint,uL;uniform vec4 uOv;uniform sampler2D uSharp,uBlur;
+float sdRR(vec2 p,vec2 b,float r){vec2 q=abs(p)-b+r;return length(max(q,0.))+min(max(q.x,q.y),0.)-r;}
+vec3 S(vec2 px){vec2 uv=clamp(px/uRes,vec2(.001),vec2(.999));uv.y=1.-uv.y;return uBlurOn>.5?texture2D(uBlur,uv).rgb:texture2D(uSharp,uv).rgb;}
+vec2 bend(vec3 N,float eta){vec3 T=refract(vec3(0.,0.,-1.),N,eta);return T.xy/max(-T.z,.2);}
+void main(){
+  vec2 hb=uRect.zw*.5;vec2 p=vPix-(uRect.xy+hb);float r=min(uRadius,min(hb.x,hb.y));
+  float d=sdRR(p,hb,r);
+  float cov=clamp(.5-d,0.,1.);
+  float sh=0.;
+  if(uMode<.5&&uShadow>0.){float sd=sdRR(p-vec2(0.,uSR*.27),hb,r);sh=(1.-smoothstep(-uSR*.23,uSR,sd))*.32*uShadow;}
+  if(cov<=0.){gl_FragColor=vec4(0.,0.,0.,sh);return;}
+  float e=.6;vec2 g=vec2(sdRR(p+vec2(e,0.),hb,r)-sdRR(p-vec2(e,0.),hb,r),sdRR(p+vec2(0.,e),hb,r)-sdRR(p-vec2(0.,e),hb,r));
+  vec2 n=g/max(length(g),1e-5);
+  float x=clamp(-d/uBevel,0.,1.);float k=1.-x;float k4=k*k*k*k;
+  float slope=min(k*k*k*pow(max(1.-k4,1e-4),-.75),8.);
+  vec3 N=normalize(vec3(n*slope,1.));
+  vec3 L=normalize(uL);vec2 L2=normalize(L.xy);
+  float fres=.04+.96*pow(1.-N.z,5.);
+  float rim=1.-smoothstep(0.,1.7*uDpr,-d);
+  float rimL=rim*(.2+.8*pow(abs(dot(n,L2)),1.5));
+  float spec=pow(max(dot(N,normalize(L+vec3(0.,0.,1.))),0.),52.);
+  float spec2=pow(max(dot(N,normalize(vec3(-L.xy,L.z)+vec3(0.,0.,1.))),0.),52.);
+  vec3 light=vec3(1.)*(spec*.9+spec2*.38+fres*.3+rimL*.65)*uGloss;
+  if(uMode>.5){gl_FragColor=vec4(light*cov,0.);return;}
+  float th=uBevel*uRefr*1.5;
+  vec3 col=vec3(S(vPix+bend(N,1./1.45)*th).r,S(vPix+bend(N,1./1.5)*th).g,S(vPix+bend(N,1./1.56)*th).b);
+  float lu=dot(col,vec3(.299,.587,.114));col=mix(vec3(lu),col,1.2);
+  col=mix(col,uTint,uAlpha);
+  col=mix(col,uOv.rgb,uOv.a);
+  col*=1.-.12*k*k*max(0.,dot(n,-L2));
+  col+=light+.02;
+  gl_FragColor=vec4(col*cov,cov+sh*(1.-cov));
+}`;
+  function mk(t,s){const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(o)||'shader');return o}
+  function program(vs,fs){const p=gl.createProgram();gl.attachShader(p,mk(gl.VERTEX_SHADER,vs));gl.attachShader(p,mk(gl.FRAGMENT_SHADER,fs));gl.bindAttribLocation(p,0,'a');gl.linkProgram(p);
+    if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(p)||'link');const u={},n=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);
+    for(let i=0;i<n;i++){const a=gl.getActiveUniform(p,i);u[a.name]=gl.getUniformLocation(p,a.name)}return{p,u}}
+  function buffer(a){const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(a),gl.STATIC_DRAW);return b}
+  function texP(){gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE)}
+  function fbo(w,h){const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);texP();
+    const f=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,f);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);gl.bindFramebuffer(gl.FRAMEBUFFER,null);return{t,f,w,h}}
+  function free(o){if(o&&gl){gl.deleteTexture(o.t);gl.deleteFramebuffer(o.f)}}
+  function blank(){gl.bindTexture(gl.TEXTURE_2D,st.tex);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([0,0,0,255]));st.tw=st.th=1}
+  function up(src,w,h){gl.bindTexture(gl.TEXTURE_2D,st.tex);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,src);st.tw=w||1;st.th=h||1}
+  function setup(){
+    gl=cv.getContext('webgl',{alpha:true,premultipliedAlpha:true,antialias:false,depth:false,stencil:false,powerPreference:'high-performance'})||cv.getContext('experimental-webgl');
+    if(!gl)return false;
+    P.bg=program(VS_FULL,FS_BG);P.glass=program(VS_GLASS,FS_GLASS);P.blur=program(VS_FULL,FS_BLUR);P.copy=program(VS_FULL,FS_COPY);
+    bufFull=buffer([-1,-1,1,-1,-1,1,1,1]);bufUnit=buffer([0,0,1,0,0,1,1,1]);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);
+    st.tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,st.tex);texP();blank();
+    W=H=0;fHalf=fA=null;lv={};return true;
+  }
+  function measure(){for(const p of panels)p.rad=parseFloat(getComputedStyle(p.el).borderTopLeftRadius)||0}
+  function collect(){panels=$$('.glass,.gbtn').map(el=>({el,btn:el.classList.contains('gbtn'),rad:0}));measure()}
+  function allocBlur(){for(const k in lv){free(lv[k].a);free(lv[k].b)}lv={};for(const dv of DIVS){const a=fbo(Math.max(1,Math.ceil(W/dv)),Math.max(1,Math.ceil(H/dv)));lv[dv]={a,b:fbo(a.w,a.h)}}}
+  function resize(){const d=Math.min(window.devicePixelRatio||1,2),w=Math.max(2,Math.round(cv.clientWidth*d)),h=Math.max(2,Math.round(cv.clientHeight*d));
+    if(w===W&&h===H&&d===dpr&&fHalf)return;W=w;H=h;dpr=d;cv.width=W;cv.height=H;free(fHalf);fHalf=fbo(Math.ceil(W/2),Math.ceil(H/2));allocBlur();measure();st.dirty=true}
+  function use(pr,b){gl.useProgram(pr.p);gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0)}
+  function target(f,w,h){gl.bindFramebuffer(gl.FRAMEBUFFER,f?f.f:null);gl.viewport(0,0,w,h)}
+  function drawBg(f,w,h,now){target(f,w,h);use(P.bg,bufFull);gl.disable(gl.BLEND);const u=P.bg.u;
+    gl.uniform2f(u.uRes,W,H);gl.uniform2f(u.uTex,st.tw,st.th);gl.uniform1f(u.uScale,w/W);gl.uniform1f(u.uTH,h);gl.uniform1f(u.uTime,(now-st.t0)/1000);
+    gl.uniform1f(u.uSrc,st.src==='proc'?0:1);gl.uniform1f(u.uBright,CFG.bg.bright/100);gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,st.tex);gl.uniform1i(u.uImg,0);
+    gl.drawArrays(gl.TRIANGLE_STRIP,0,4)}
+  function pass(pr,src,dst,fn){target(dst,dst.w,dst.h);use(pr,bufFull);gl.disable(gl.BLEND);gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,src.t);
+    gl.uniform1i(pr.u.uT,0);gl.uniform2f(pr.u.uSize,dst.w,dst.h);if(fn)fn(pr.u);gl.drawArrays(gl.TRIANGLE_STRIP,0,4)}
+  function drawPanels(mode,blurOn){
+    const w=CFG.widget,rgb=hexRgb(w.color).map(c=>c/255),a=(100-w.transparency)/100,b=w.brightness/100,ov=b>=0?[1,1,1,b*.6]:[0,0,0,-b*.7];
+    use(P.glass,bufUnit);const u=P.glass.u;gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+    gl.uniform2f(u.uRes,W,H);gl.uniform1f(u.uDpr,dpr);gl.uniform1f(u.uMode,mode);gl.uniform1f(u.uBlurOn,blurOn?1:0);
+    gl.uniform3f(u.uL,st.L[0],st.L[1],.62);gl.uniform3f(u.uTint,rgb[0],rgb[1],rgb[2]);gl.uniform4f(u.uOv,ov[0],ov[1],ov[2],ov[3]);
+    gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,fHalf?fHalf.t:st.tex);gl.uniform1i(u.uSharp,0);
+    gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,fA?fA.t:st.tex);gl.uniform1i(u.uBlur,1);
+    const vh=cv.clientHeight;
+    for(const p of panels){const r=p.el.getBoundingClientRect();if(r.width<2||r.height<2||r.bottom<-80||r.top>vh+80)continue;
+      const sr=(p.btn?10:26)*dpr,x=r.left*dpr,y=r.top*dpr,ww=r.width*dpr,hh=r.height*dpr,m=sr*1.35+4*dpr,rad=Math.min(p.btn?Math.min(ww,hh)/2:p.rad*dpr,Math.min(ww,hh)/2);
+      gl.uniform4f(u.uQuad,x-m,y-m,ww+2*m,hh+2*m);gl.uniform4f(u.uRect,x,y,ww,hh);gl.uniform1f(u.uRadius,rad);
+      gl.uniform1f(u.uSR,sr);gl.uniform1f(u.uBevel,Math.max(2,p.btn?rad*.72:Math.min(28*dpr,rad*.95)));gl.uniform1f(u.uRefr,(w.refract/100)*(p.btn?1.3:1));
+      gl.uniform1f(u.uAlpha,p.btn?a*.45:a);gl.uniform1f(u.uShadow,p.btn?.35:1);gl.uniform1f(u.uGloss,(w.gloss/70)*(p.btn?1.15:1));
+      gl.drawArrays(gl.TRIANGLE_STRIP,0,4)}
+  }
+  function render(now){
+    if(st.mode==='full'){
+      drawBg(fHalf,fHalf.w,fHalf.h,now);drawBg(null,W,H,now);
+      const blur=CFG.widget.blur,on=blur>.5;
+      if(on){const sd=blur*dpr;let dv=4;while(dv<32&&sd/dv>4)dv*=2;
+        let src=fHalf;for(const d of DIVS){pass(P.copy,src,lv[d].a);src=lv[d].a;if(d===dv)break}
+        const L=lv[dv],sg=sd/dv;fA=L.a;
+        pass(P.blur,L.a,L.b,u=>{gl.uniform2f(u.uDir,1,0);gl.uniform1f(u.uSigma,sg)});pass(P.blur,L.b,L.a,u=>{gl.uniform2f(u.uDir,0,1);gl.uniform1f(u.uSigma,sg)})}
+      target(null,W,H);drawPanels(0,on);
+    }else{target(null,W,H);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);drawPanels(1,false)}
+  }
+  function loadOmg(){return omgP||(omgP=new Promise((res,rej)=>{if(window.GifReader)return res();const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/omggif@1.0.10/omggif.js';
+    s.onload=()=>window.GifReader?res():rej(new Error('omggif'));s.onerror=()=>{omgP=null;rej(new Error('omggif'))};document.head.appendChild(s)}))}
+  async function decodeGif(blob){await loadOmg();const rd=new window.GifReader(new Uint8Array(await blob.arrayBuffer()));return{rd,w:rd.width,h:rd.height,px:new Uint8Array(rd.width*rd.height*4),i:-1,n:rd.numFrames(),next:0,prev:null,backup:null}}
+  function gifStep(now){const g=st.gif;
+    if(g.prev){const f=g.prev;if(f.disposal===2){for(let y=f.y;y<f.y+f.height&&y<g.h;y++){const s=(y*g.w+f.x)*4;g.px.fill(0,s,s+Math.max(0,Math.min(f.width,g.w-f.x))*4)}}else if(f.disposal===3&&g.backup)g.px.set(g.backup)}
+    g.i=(g.i+1)%g.n;if(g.i===0)g.px.fill(0);
+    const info=g.rd.frameInfo(g.i);g.backup=info.disposal===3?g.px.slice():null;try{g.rd.decodeAndBlitFrameRGBA(g.i,g.px)}catch(e){}g.prev=info;
+    gl.bindTexture(gl.TEXTURE_2D,st.tex);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,g.w,g.h,0,gl.RGBA,gl.UNSIGNED_BYTE,g.px);st.tw=g.w;st.th=g.h;
+    g.next=g.n>1?now+Math.max(20,(info.delay||10)*10):Infinity}
+  function frame(now){
+    requestAnimationFrame(frame);if(st.mode==='off'||!gl||document.hidden)return;
+    resize();
+    let sig='';for(const p of panels){const r=p.el.getBoundingClientRect();sig+=Math.round(r.left)+','+Math.round(r.top)+','+Math.round(r.width)+','+Math.round(r.height)+';'}
+    if(sig!==st.sig){st.sig=sig;st.dirty=true}
+    const dx=st.Lt[0]-st.L[0],dy=st.Lt[1]-st.L[1];if(Math.abs(dx)+Math.abs(dy)>.002){st.L[0]+=dx*.18;st.L[1]+=dy*.18;st.dirty=true}
+    if(st.mode==='full'){
+      if(st.src==='video'&&st.vid){const v=st.vid;if(v.readyState>=2&&v.videoWidth&&v.currentTime!==st.vt){st.vt=v.currentTime;try{up(v,v.videoWidth,v.videoHeight)}catch(e){}st.dirty=true}}
+      else if(st.src==='gif'&&st.gif){if(now>=st.gif.next){gifStep(now);st.dirty=true}}
+      else if(st.src==='proc'&&now-st.last>=33)st.dirty=true;
+    }
+    if(!st.dirty)return;st.dirty=false;st.last=now;
+    try{render(now)}catch(e){console.warn('Liquid Glass render',e)}
+  }
+  function updateMode(){let m='off';if(gl&&!st.lost&&CFG.widget.gl)m=st.src==='yt'?'light':st.src==='fail'?'off':'full';
+    st.mode=m;const R=document.documentElement.classList;R.toggle('gl-full',m==='full');R.toggle('gl-light',m==='light');st.dirty=true}
+  async function setBg(kind,obj){const g=++gen;st.vid=null;st.gif=null;st.vt=-1;
+    if(!gl){st.src=kind;updateMode();return}
+    try{
+      if(kind!=='proc'&&kind!=='yt')blank();
+      if(kind==='img'){if(!obj.complete||!obj.naturalWidth)await new Promise((res,rej)=>{obj.addEventListener('load',res,{once:true});obj.addEventListener('error',rej,{once:true})});if(g!==gen)return;
+        const sc=Math.min(1,2048/Math.max(obj.naturalWidth,obj.naturalHeight)),c=document.createElement('canvas');c.width=Math.max(1,Math.round(obj.naturalWidth*sc));c.height=Math.max(1,Math.round(obj.naturalHeight*sc));
+        c.getContext('2d').drawImage(obj,0,0,c.width,c.height);up(c,c.width,c.height)}
+      else if(kind==='video')st.vid=obj;
+      else if(kind==='gif'){const gf=await decodeGif(obj);if(g!==gen)return;st.gif=gf}
+      st.src=kind;
+    }catch(e){if(g!==gen)return;console.warn('Liquid Glass background',e);st.src='fail'}
+    updateMode();
+  }
+  function onOri(e){if(e.gamma==null||e.beta==null)return;let x=Math.max(-1,Math.min(1,e.gamma/40)),y=Math.max(-1,Math.min(1,(e.beta-40)/40));
+    const ang=(screen.orientation&&screen.orientation.angle)||(typeof window.orientation==='number'?window.orientation:0);
+    if(ang===90){const t=x;x=y;y=-t}else if(ang===270||ang===-90){const t=x;x=-y;y=t}else if(ang===180){x=-x;y=-y}
+    st.Lt=[BASE[0]-x*.9,BASE[1]-y*.9]}
+  async function setMotion(on,gesture){
+    window.removeEventListener('deviceorientation',onOri);st.motion=false;st.Lt=BASE.slice();st.dirty=true;if(!on)return true;
+    try{if(typeof DeviceOrientationEvent!=='undefined'&&typeof DeviceOrientationEvent.requestPermission==='function'){if(!gesture)return false;if(await DeviceOrientationEvent.requestPermission()!=='granted')return false}
+      window.addEventListener('deviceorientation',onOri);st.motion=true;return true}catch(e){return false}}
+  function init(){
+    try{if(!setup())return false}catch(e){console.warn('Liquid Glass (WebGL) を初期化できません',e);gl=null;return false}
+    collect();
+    cv.addEventListener('webglcontextlost',e=>{e.preventDefault();st.lost=true;updateMode()});
+    cv.addEventListener('webglcontextrestored',()=>{try{setup();st.lost=false;applyBg()}catch(e){}});
+    window.addEventListener('resize',()=>{st.dirty=true});
+    requestAnimationFrame(frame);return true;
+  }
+  return{init,setBg,setMotion,updateMode,dirty(){st.dirty=true},get ok(){return!!gl},get motionOn(){return st.motion},get mode(){return st.mode}};
+})();
+
 
 /* ---------- 時計 ---------- */
 (()=>{let s='';for(let i=0;i<60;i++){const a=i*Math.PI/30,big=i%5===0,r1=big?85:89,r2=93;s+=`<line class="${big?'tb':'ts'}" x1="${(100+r1*Math.sin(a)).toFixed(2)}" y1="${(100-r1*Math.cos(a)).toFixed(2)}" x2="${(100+r2*Math.sin(a)).toFixed(2)}" y2="${(100-r2*Math.cos(a)).toFixed(2)}"/>`}
@@ -693,11 +897,12 @@ async function applyBg(){
   vid.pause();vid.removeAttribute('src');vid.load();vid.hidden=true;img.hidden=true;img.removeAttribute('src');
   if(bgUrl){URL.revokeObjectURL(bgUrl);bgUrl=null}
   let custom=false;const t=CFG.bg.type;
-  if(t==='youtube'){const p=parseYT(CFG.bg.yt);if(p){custom=true;showBgYT(p,gen)}}
+  if(t==='youtube'){const p=parseYT(CFG.bg.yt);if(p){custom=true;showBgYT(p,gen);GLX.setBg('yt')}}
   else if(t==='file'){const blob=await blobGet('bg');if(gen!==bgGen)return;
     if(blob){custom=true;bgUrl=URL.createObjectURL(blob);const type=blob.type||CFG.bg.fileType||'';
-      if(type.startsWith('video')||/\.mp4$/i.test(CFG.bg.fileName)){vid.muted=true;vid.defaultMuted=true;vid.volume=0;vid.src=bgUrl;vid.hidden=false;vid.play().catch(()=>{})}
-      else{img.src=bgUrl;img.hidden=false}}}
+      if(type.startsWith('video')||/\.mp4$/i.test(CFG.bg.fileName)){vid.muted=true;vid.defaultMuted=true;vid.volume=0;vid.src=bgUrl;vid.hidden=false;vid.play().catch(()=>{});GLX.setBg('video',vid)}
+      else{img.src=bgUrl;img.hidden=false;const gif=type==='image/gif'||/\.gif$/i.test(CFG.bg.fileName);GLX.setBg(gif?'gif':'img',gif?blob:img)}}}
+  if(!custom)GLX.setBg('proc');
   $('#bg').classList.toggle('custom',custom);
 }
 function showBgYT(p,gen){
@@ -859,7 +1064,7 @@ function openSheet(id){closeSheets();if(id==='plSheet')renderPlaylist();$('#'+id
 function closeSheets(){$$('.sheet.open').forEach(s=>s.classList.remove('open'));$('#scrim').classList.remove('on')}
 
 /* ---------- 設定画面 ---------- */
-const FMT={'widget.brightness':v=>(v>0?'+':'')+v,'widget.transparency':v=>v+'%','widget.blur':v=>v+'px','news.interval':v=>v+'秒','bg.bright':v=>v+'%'};
+const FMT={'widget.brightness':v=>(v>0?'+':'')+v,'widget.transparency':v=>v+'%','widget.blur':v=>v+'px','news.interval':v=>v+'秒','bg.bright':v=>v+'%','widget.refract':v=>v+'%','widget.gloss':v=>v+'%'};
 const SW=['#ffffff','#1c1c1e','#0a84ff','#5e5ce6','#bf5af2','#ff375f','#ff9f0a','#ffd60a','#30d158','#64d2ff'];
 function paintRange(el){const k=el.dataset.key,v=+el.value,p=(v-el.min)/(el.max-el.min)*100;el.style.setProperty('--p',p+'%');const o=document.querySelector(`[data-out="${k}"]`);if(o)o.textContent=FMT[k]?FMT[k](v):v}
 function paintShow(){$$('[data-show]').forEach(el=>{const[k,v]=el.dataset.show.split('=');el.hidden=getK(k)!==v})}
@@ -876,6 +1081,8 @@ function bindSettings(){
   $('#bgYtUrl').value=CFG.bg.yt;$('#bgFileName').textContent=CFG.bg.fileName||'ファイル未選択';
   $('#wxCurName').textContent=CFG.weather.name;paintShow();
   if(!('wakeLock' in navigator))$('#wakeRow').hidden=true;
+  if(!GLX.ok)$$('.glopt').forEach(el=>el.hidden=true);
+  if(typeof DeviceOrientationEvent==='undefined')$('#motionRow').hidden=true;
 }
 function onSetting(k){
   if(k.startsWith('widget.')||k==='bg.bright')applyLook();
@@ -884,6 +1091,8 @@ function onSetting(k){
   if(k==='news.source'){nwItems=[];nwIdx=0;nwKey=CFG.news.source;nwErr=false;renderNews(false);nwFetch();nwSchedule()}
   if(k.startsWith('clock.'))renderClock(new Date());
   if(k==='wake')applyWake();
+  if(k==='widget.gl')GLX.updateMode();
+  if(k==='widget.motion')GLX.setMotion(CFG.widget.motion,true).then(ok=>{if(CFG.widget.motion&&!ok){CFG.widget.motion=false;const el=$('input[data-key="widget.motion"]');if(el)el.checked=false;saveSoon();toast('傾きセンサーを使えませんでした(許可を確認してください)')}});
   saveSoon();
 }
 
@@ -928,12 +1137,13 @@ $('#wxGeo').onclick=useGeo;
 $('#nwFeature').addEventListener('click',e=>{if($('#nwFeature').getAttribute('href')==='#')e.preventDefault()});
 $('#nwRefresh').onclick=()=>{nwFetch();nwSchedule();toast('ニュースを更新しています…',1500)};
 $('#resetBtn').onclick=async()=>{if(await ask({title:'設定を初期化しますか?',text:'色・背景・天気の地域などが最初の状態に戻ります。プレイリストは残ります。',ok:'初期化',danger:true})){LS.del('gc.settings');blobDel('bg');setTimeout(()=>location.reload(),150)}};
-document.addEventListener('pointerdown',()=>{unlockAudio();applyWake();const v=$('#bgVideo');if(!v.hidden&&v.paused)v.play().catch(()=>{});try{if(bgYT&&bgYT.getPlayerState&&bgYT.getPlayerState()!==1)bgYT.playVideo()}catch(e){}},{capture:true});
+let motionAsked=false;
+document.addEventListener('pointerdown',()=>{if(CFG.widget.motion&&!GLX.motionOn&&!motionAsked){motionAsked=true;GLX.setMotion(true,true)}unlockAudio();applyWake();const v=$('#bgVideo');if(!v.hidden&&v.paused)v.play().catch(()=>{});try{if(bgYT&&bgYT.getPlayerState&&bgYT.getPlayerState()!==1)bgYT.playVideo()}catch(e){}},{capture:true});
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){applyWake();renderClock(new Date());if(Date.now()-lastWx>10*60*1000){lastWx=Date.now();loadWeather()}}});
 let rT;const ro=new ResizeObserver(()=>{clearTimeout(rT);rT=setTimeout(fitWeather,60)});ro.observe($('#wWeather'));
 
 /* ---------- 起動 ---------- */
-$('#wxArrow').hidden=!CFG.weather.geo;applyLook();bindSettings();tick();requestAnimationFrame(hands);applyBg();
+GLX.init();$('#wxArrow').hidden=!CFG.weather.geo;applyLook();bindSettings();tick();if(CFG.widget.motion)GLX.setMotion(true,false);requestAnimationFrame(hands);applyBg();
 const wc=LS.get('gc.wx',null);if(wc&&wc.k===CFG.weather.lat+','+CFG.weather.lon&&Date.now()-wc.t<3*3600*1000)try{renderWeather(wc.j)}catch(e){}else{$('#wxLoc').textContent=CFG.weather.name}
 let lastWx=Date.now();loadWeather();setInterval(()=>{lastWx=Date.now();loadWeather()},15*60*1000);
 renderNews(false);nwFetch();nwSchedule();
